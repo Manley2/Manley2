@@ -19,6 +19,49 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           USERNAME: ${{ github.repository_owner }}
+      - name: Tampilkan total semua tahun
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_USER: ${{ github.repository_owner }}
+        run: |
+          python3 - <<'EOF'
+          import glob, json, os, re, urllib.request
+
+          def ambil(isi):
+              query = 'query { user(login: "%s") { %s } }' % (os.environ["GH_USER"], isi)
+              request = urllib.request.Request(
+                  "https://api.github.com/graphql",
+                  data=json.dumps({"query": query}).encode(),
+                  headers={"Authorization": "bearer " + os.environ["GH_TOKEN"]},
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response)["data"]["user"]
+
+          tahun = ambil("contributionsCollection { contributionYears }")
+          tahun = tahun["contributionsCollection"]["contributionYears"]
+          per_tahun = " ".join(
+              f'y{t}: contributionsCollection(from: "{t}-01-01T00:00:00Z", to: "{t}-12-31T23:59:59Z") '
+              "{ contributionCalendar { totalContributions } }"
+              for t in tahun
+          )
+          total = sum(d["contributionCalendar"]["totalContributions"] for d in ambil(per_tahun).values())
+
+          diubah = 0
+          for path in glob.glob("profile-3d-contrib/*.svg"):
+              with open(path, encoding="utf-8") as f:
+                  svg = f.read()
+              svg, n = re.subn(
+                  r">\d+</text>(<text[^>]*>)contributions</text>",
+                  lambda m: f">{total}</text>{m.group(1)}total contributions</text>",
+                  svg,
+              )
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(svg)
+              diubah += n
+          print("Total:", total, "| gambar diubah:", diubah)
+          if not diubah:
+              raise SystemExit("Teks kontribusi tidak ditemukan")
+          EOF
       - name: Simpan hasil
         run: |
           git config user.name "github-actions[bot]"
